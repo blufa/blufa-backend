@@ -1,0 +1,83 @@
+# Stack applicative Blufa Group — paramétrée par environnement (dev / prod), déployée sur le VPS
+# Hostinger partagé (même proxy Caddy, même réseau Docker « web » que les autres applications
+# déjà hébergées). Même principe que les autres stacks de ce VPS (voir deploy/README.md).
+#
+#   docker compose --env-file .env.prod -p blufa-prod up -d
+#   docker compose --env-file .env.dev  -p blufa-dev  up -d
+#
+# Premier stack MongoDB sur ce VPS (les autres applications utilisent Postgres) : port hôte lié à
+# 127.0.0.1 uniquement (accès via tunnel SSH si besoin de mongosh/Compass), jamais exposé sur
+# Internet.
+services:
+  mongo:
+    image: mongo:7
+    container_name: ${STACK}-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DB}
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-27017}:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [internal]
+
+  backend:
+    image: ghcr.io/${GHCR_OWNER}/blufa-backend:${BACKEND_TAG}
+    container_name: ${STACK}-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      PORT: "8090"
+      MONGODB_URI: mongodb://mongo:27017/${MONGO_DB}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-480}
+      # Origines autorisées pour les appels CORS depuis l'admin (blufa-ui) et le site public
+      # (blufa-site) de cet environnement — voir src/main.ts.
+      CORS_ALLOWED_ORIGINS: ${ADMIN_URL},${SITE_URL}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+    volumes:
+      - uploads:/app/uploads
+    expose:
+      - "8090"
+    networks: [internal, web]
+
+  # Backoffice (blufa-ui) — projet Next.js séparé, construit et poussé par son propre workflow.
+  admin:
+    image: ghcr.io/${GHCR_OWNER}/blufa-admin:${ADMIN_TAG}
+    container_name: ${STACK}-admin
+    restart: unless-stopped
+    depends_on:
+      - backend
+    expose:
+      - "3300"
+    networks: [web]
+
+  # Site vitrine public (blufa-site) — projet Next.js séparé, consomme uniquement
+  # /public/** du backend, jamais authentifié.
+  site:
+    image: ghcr.io/${GHCR_OWNER}/blufa-site:${SITE_TAG}
+    container_name: ${STACK}-site
+    restart: unless-stopped
+    depends_on:
+      - backend
+    expose:
+      - "3400"
+    networks: [web]
+
+volumes:
+  mongodata:
+  uploads:
+
+networks:
+  internal:
+  web:
+    external: true
+    name: web

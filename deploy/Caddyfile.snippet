@@ -1,0 +1,50 @@
+# À AJOUTER au Caddyfile du proxy partagé déjà en place sur le VPS (PAS un nouveau proxy). Après
+# édition :
+#   docker exec proxy-caddy caddy reload --config /etc/caddy/Caddyfile
+
+# ---- blufa-site (vitrine publique) — PRODUCTION ----
+blufagroup.com {
+	redir https://www.blufagroup.com{uri} permanent
+}
+www.blufagroup.com {
+	encode zstd gzip
+	reverse_proxy blufa-prod-site:3400
+}
+
+# ---- blufa-ui (backoffice) — PRODUCTION ----
+admin.blufagroup.com {
+	encode zstd gzip
+	reverse_proxy blufa-prod-admin:3300
+}
+
+# ---- blufa (API) — PRODUCTION ----
+api.blufagroup.com {
+	encode zstd gzip
+	# Upload CV (candidatures) / images du contenu du site — voir src/careers/uploads.config.ts et
+	# src/site-content/uploads.config.ts (limites Multer : 10 Mo / 5 Mo).
+	request_body {
+		max_size 10MB
+	}
+	reverse_proxy blufa-prod-backend:8090
+}
+
+# ---- blufa-site — DEV / STAGING ----
+dev.blufagroup.com {
+	encode zstd gzip
+	reverse_proxy blufa-dev-site:3400
+}
+
+# ---- blufa-ui — DEV / STAGING ----
+admin-dev.blufagroup.com {
+	encode zstd gzip
+	reverse_proxy blufa-dev-admin:3300
+}
+
+# ---- blufa (API) — DEV / STAGING ----
+api-dev.blufagroup.com {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	reverse_proxy blufa-dev-backend:8090
+}
